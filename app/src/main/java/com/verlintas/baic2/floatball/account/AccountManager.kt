@@ -29,6 +29,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -69,6 +70,27 @@ class AccountManager @Inject constructor(
             // 旧版本升级：会话里还没有 userId，后台补一次 /getInfo 再切用户库。
             ioScope.launch { refreshAccountInfo(current) }
         }
+        if (current != null) {
+            // 启动心跳（方案 §8.2）：token 虽长期有效，但可能已被踢或额度到期回收；
+            // 只认 401，网络不可达不打断离线使用。
+            ioScope.launch {
+                if (!heartbeat()) {
+                    expireSession()
+                }
+            }
+            // 周期心跳：6 小时一次（服务端 30 天无心跳才回收，6 小时足够保住席位）；
+            // 会话已清空则退出循环，下次登录重新起。
+            ioScope.launch {
+                while (true) {
+                    delay(HEARTBEAT_INTERVAL_MS)
+                    if (_session.value == null) break
+                    if (!heartbeat()) {
+                        expireSession()
+                        break
+                    }
+                }
+            }
+        }
     }
 
     /** 旧会话补齐 userId/tenantId；失败（断网/过期）保持原样，不阻断使用。 */
@@ -88,9 +110,21 @@ class AccountManager @Inject constructor(
     /**
      * 账号密码登录。成功保存会话并刷新 [session]；
      * 失败抛 [AccountException]（REASON_* + 服务端原因），由展示层映射文案。
+     *
+     * 设备额度（方案 2026-12-05）：
+     * - 7169 无可用额度 → 直接失败，提示充值/下线其他设备；
+     * - 7170 池满可踢 → 抛给展示层弹确认框，用户确认后带 [confirmKick] + [confirmTicket]
+     *   重试（票据是单次的，验证码已被上一轮消费）。
      */
-    suspend fun login(username: String, password: String, code: String?, uuid: String?) {
-        val result = api.login(username, password, code, uuid)
+    suspend fun login(
+        username: String,
+        password: String,
+        code: String?,
+        uuid: String?,
+        confirmKick: Boolean = false,
+        confirmTicket: String? = null,
+    ): AccountApi.LoginResult {
+        val result = api.login(username, password, code, uuid, confirmKick, confirmTicket)
         // 登录后立即取 userId：本机 RPA 库按用户分区（多产品方案 §4.10.4），
         // 拿不到 userId 不允许继续，避免把两个账号写进同一个库。
         val info = api.getInfo(result.accessToken)
@@ -98,6 +132,7 @@ class AccountManager @Inject constructor(
             username = username,
             accessToken = result.accessToken,
             refreshToken = result.refreshToken,
+            // expire_in 已按设备额度到期时刻截断（方案 §8.1），到期即回登录页。
             expireAtMs = System.currentTimeMillis() + result.expireInSeconds * 1_000L,
             userId = info.userId,
             tenantId = info.tenantId,
@@ -107,6 +142,38 @@ class AccountManager @Inject constructor(
         prefs.clearSnapshots()
         _session.value = session
         RpaUserScope.switchTo(context, info.userId)
+        return result
+    }
+
+    /** 7170 待下线设备（展示层弹确认框；非 7170 返回 null）。 */
+    fun deviceKick(error: AccountException): AccountApi.DeviceKick? = api.deviceKick(error)
+
+    /** 设备额度总览（我的页展示：免费位 / 共享付费池 / 在线设备）。 */
+    suspend fun deviceQuota(): AccountApi.Quota {
+        val current = _session.value ?: throw AccountException(REASON_NOT_LOGGED_IN)
+        return api.deviceQuota(current.accessToken)
+    }
+
+    /** 本人自助下线某台在线设备（只能下线自己的会话）。 */
+    suspend fun kickDeviceSession(sessionId: Long) {
+        val current = _session.value ?: throw AccountException(REASON_NOT_LOGGED_IN)
+        api.kickDeviceSession(current.accessToken, sessionId)
+    }
+
+    /**
+     * 设备会话心跳（方案 §8.2，6 小时一次 + 启动校验）。
+     *
+     * @return true 会话仍有效；false 被踢/额度回收（调用方静默登出）。
+     *   网络不可达按 true 处理，离线不误踢。
+     */
+    suspend fun heartbeat(): Boolean {
+        val current = _session.value ?: return false
+        return try {
+            api.checkClientSession(current.accessToken)
+            true
+        } catch (e: AccountException) {
+            !e.reason.equals("REASON_UNAUTHORIZED", ignoreCase = true)
+        }
     }
 
     /** 退出登录：会话与卡密一起清空（换号不得继承上一账号的卡密额度）。 */
@@ -312,5 +379,8 @@ class AccountManager @Inject constructor(
 
         /** 首次绑定卡密时自动创建的默认 Agent 名称（不暴露给配置向导的卡片文案）。 */
         const val DEFAULT_AGENT_NAME = "好参谋 AI"
+
+        /** 设备会话心跳间隔（6 小时，方案 §8.2；服务端 30 天无心跳才回收席位）。 */
+        const val HEARTBEAT_INTERVAL_MS = 6L * 60L * 60L * 1000L
     }
 }

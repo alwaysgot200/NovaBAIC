@@ -18,17 +18,24 @@
 
 package com.verlintas.baic2.floatball.account
 
+import android.annotation.SuppressLint
+import android.content.Context
+import android.os.Build
+import android.provider.Settings
 import com.verlintas.baic2.BuildConfig
+import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -38,10 +45,14 @@ import okhttp3.RequestBody.Companion.toRequestBody
 /**
  * 账号接口错误。[reason] 为 `REASON_*` 常量（展示层映射 strings.xml 文案）；
  * [serverMsg] 为服务端动态中文原因（DTO 校验/业务报错原文），有值时优先展示。
+ * [code] / [data] 保留服务端业务码与 `data`——设备授权 7170 的 `kickDevice` 与
+ * `confirmTicket` 都在 data 里，丢字段会导致「确认下线」弹窗拿不到设备名。
  */
 class AccountException(
     val reason: String,
     val serverMsg: String? = null,
+    val code: Int? = null,
+    val data: JsonObject? = null,
     cause: Throwable? = null,
 ) : Exception(serverMsg ?: reason, cause)
 
@@ -60,6 +71,7 @@ class AccountException(
 class AccountApi @Inject constructor(
     private val client: OkHttpClient,
     private val json: Json,
+    @ApplicationContext private val context: Context,
 ) {
 
     /**
@@ -74,6 +86,26 @@ class AccountApi @Inject constructor(
         val refreshToken: String?,
         val expireInSeconds: Long,
         val refreshExpireInSeconds: Long?,
+        /** 本次登录占用的设备席位（设备授权方案 §10.1；旧服务端为 null）。 */
+        val seatType: String? = null,
+        /** 席位到期时刻（ISO-8601；免费位为 null）。 */
+        val seatExpiresAt: String? = null,
+        /** 7170 确认后真正被下线的最早授权设备名（提示用）。 */
+        val kickedDeviceName: String? = null,
+    )
+
+    /**
+     * 设备池已满时的待下线设备（7170 响应 `data.kickDevice`，方案 §7.2）。
+     *
+     * [confirmTicket] 是服务端下发的单次确认票据：图形验证码已被上一轮登录消费，
+     * 用户点「确认下线」后必须带票据重试，否则会卡在验证码错误。
+     */
+    data class DeviceKick(
+        val sessionId: Long,
+        val deviceName: String,
+        val productKey: String,
+        val loginAt: String?,
+        val confirmTicket: String?,
     )
 
     /**
@@ -218,6 +250,8 @@ class AccountApi @Inject constructor(
         password: String,
         code: String?,
         uuid: String?,
+        confirmKick: Boolean = false,
+        confirmTicket: String? = null,
     ): LoginResult = withContext(Dispatchers.IO) {
         val payload = buildJsonObject {
             put("username", username)
@@ -226,6 +260,15 @@ class AccountApi @Inject constructor(
             if (!uuid.isNullOrBlank()) put("uuid", uuid)
             put("clientId", CLIENT_ID)
             put("grantType", GRANT_TYPE)
+            // 设备授权（方案 §6.3/§10.1）：productKey 服务端只做一致性校验，
+            // deviceId 用于「同机重登去重 + 额度占位」，缺失会被拒登。
+            put("productKey", CLIENT_ID)
+            put("deviceId", deviceId())
+            put("deviceName", deviceName())
+            if (confirmKick) {
+                put("confirmKick", true)
+                if (!confirmTicket.isNullOrBlank()) put("confirmTicket", confirmTicket)
+            }
         }
         val request = Request.Builder()
             .url("${origin()}/api/v1/auth/login")
@@ -237,11 +280,16 @@ class AccountApi @Inject constructor(
                 val obj = data.jsonObject
                 val accessToken = obj["access_token"]?.jsonPrimitive?.content
                     ?: throw AccountException(REASON_BAD_RESPONSE)
+                val seat = obj["deviceQuota"] as? JsonObject
+                val kicked = obj["kickedDevice"] as? JsonObject
                 LoginResult(
                     accessToken = accessToken,
                     refreshToken = obj["refresh_token"]?.jsonPrimitive?.content,
                     expireInSeconds = obj["expire_in"]?.jsonPrimitive?.content?.toLongOrNull() ?: 3_600L,
                     refreshExpireInSeconds = obj["refresh_expire_in"]?.jsonPrimitive?.content?.toLongOrNull(),
+                    seatType = seat?.str("seatType"),
+                    seatExpiresAt = seat?.str("expiresAt"),
+                    kickedDeviceName = kicked?.str("deviceName"),
                 )
             }
         } catch (e: AccountException) {
@@ -250,6 +298,147 @@ class AccountApi @Inject constructor(
             throw AccountException(REASON_NETWORK, cause = e)
         }
     }
+
+    /**
+     * 从 7170（设备额度已满可踢）错误里取出待下线设备与确认票据。
+     *
+     * @return 非 7170 或 data 缺字段时返回 null（调用方按普通登录失败处理）。
+     */
+    fun deviceKick(error: AccountException): DeviceKick? {
+        if (error.code != CODE_DEVICE_QUOTA_CONFIRM) return null
+        val kick = error.data?.get("kickDevice") as? JsonObject ?: return null
+        val ticket = error.data?.str("confirmTicket")
+        return DeviceKick(
+            sessionId = kick.str("sessionId")?.toLongOrNull() ?: 0L,
+            deviceName = kick.str("deviceName").orEmpty(),
+            productKey = kick.str("productKey").orEmpty(),
+            loginAt = kick.str("loginAt"),
+            confirmTicket = ticket,
+        )
+    }
+
+    /**
+     * 设备会话心跳（`POST /api/v1/auth/client-session/check`，方案 §8.2）。
+     *
+     * 服务端校验会话行 + deviceId 并刷新 lastSeenAt；被踢/额度回收返回 401，
+     * 调用方据此静默登出。网络不可达由调用方忽略（离线仍可用）。
+     */
+    suspend fun checkClientSession(accessToken: String) = withContext(Dispatchers.IO) {
+        val payload = buildJsonObject { put("deviceId", deviceId()) }
+        val request = Request.Builder()
+            .url("${origin()}/api/v1/auth/client-session/check")
+            .header("Authorization", "Bearer $accessToken")
+            .post(payload.toString().toRequestBody(JSON_MEDIA))
+            .build()
+        try {
+            client.newCall(request).execute().use { response ->
+                envelope(response.code, response.body?.string().orEmpty())
+                Unit
+            }
+        } catch (e: AccountException) {
+            throw e
+        } catch (e: Exception) {
+            throw AccountException(REASON_NETWORK, cause = e)
+        }
+    }
+
+    /** 在线设备（额度总览 sessions 项）。 */
+    data class QuotaSession(
+        val id: Long,
+        val productKey: String,
+        val deviceName: String,
+        val seatType: String,
+        val loginAt: String?,
+        val expiresAt: String?,
+        val current: Boolean,
+    )
+
+    /** 设备额度总览（`GET /device/quota`，方案 §10.2）。 */
+    data class Quota(
+        val capacity: Long,
+        val paidUsed: Long,
+        val used: Long,
+        val maxDevices: Long,
+        val nextExpiresAt: String?,
+        val sessions: List<QuotaSession>,
+    )
+
+    /**
+     * 设备额度总览（跨产品共享：免费位 + 付费池）。
+     *
+     * 展示「每产品 1 台免费位 / 共享付费池容量 / 在线设备」，并提供自助下线。
+     */
+    suspend fun deviceQuota(accessToken: String): Quota = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${origin()}/api/v1/device/quota")
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+        try {
+            client.newCall(request).execute().use { response ->
+                val root = envelope(response.code, response.body?.string().orEmpty()).jsonObject
+                val sessions = root["sessions"]?.jsonArray?.mapNotNull { item ->
+                    val obj = item as? JsonObject ?: return@mapNotNull null
+                    QuotaSession(
+                        id = obj.str("id")?.toLongOrNull() ?: 0L,
+                        productKey = obj.str("productKey").orEmpty(),
+                        deviceName = obj.str("deviceName").orEmpty(),
+                        seatType = obj.str("seatType").orEmpty(),
+                        loginAt = obj.str("loginAt"),
+                        expiresAt = obj.str("expiresAt"),
+                        current = obj.str("current")?.toBooleanStrictOrNull() ?: false,
+                    )
+                } ?: emptyList()
+                Quota(
+                    capacity = root.str("capacity")?.toLongOrNull() ?: 0L,
+                    paidUsed = root.str("paidUsed")?.toLongOrNull() ?: 0L,
+                    used = root.str("used")?.toLongOrNull() ?: 0L,
+                    maxDevices = root.str("maxDevices")?.toLongOrNull() ?: 0L,
+                    nextExpiresAt = root.str("nextExpiresAt"),
+                    sessions = sessions,
+                )
+            }
+        } catch (e: AccountException) {
+            throw e
+        } catch (e: Exception) {
+            throw AccountException(REASON_NETWORK, cause = e)
+        }
+    }
+
+    /** 自有设备下线（只能下线自己的会话，方案 §10.2）。 */
+    suspend fun kickDeviceSession(accessToken: String, sessionId: Long) =
+        withContext(Dispatchers.IO) {
+            val request = Request.Builder()
+                .url("${origin()}/api/v1/device/quota/sessions/$sessionId/kick")
+                .header("Authorization", "Bearer $accessToken")
+                .post("{}".toRequestBody(JSON_MEDIA))
+                .build()
+            try {
+                client.newCall(request).execute().use { response ->
+                    envelope(response.code, response.body?.string().orEmpty())
+                    Unit
+                }
+            } catch (e: AccountException) {
+                throw e
+            } catch (e: Exception) {
+                throw AccountException(REASON_NETWORK, cause = e)
+            }
+        }
+
+    /** 稳定设备标识（与服务端额度占位绑定；不含硬件序列号）。 */
+    @SuppressLint("HardwareIds")
+    private fun deviceId(): String {
+        val raw = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
+            ?.takeIf { it.isNotBlank() } ?: "unknown"
+        return "$CLIENT_ID-$raw"
+    }
+
+    /** 设备名（服务端审计/踢人弹窗展示用）。 */
+    private fun deviceName(): String =
+        listOf(Build.MANUFACTURER, Build.MODEL)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+            .take(64)
 
     /** 当前登录人资料（`GET /api/v1/getInfo`，返回体无 `data` 信封）。 */
     suspend fun getInfo(accessToken: String): AccountInfo = withContext(Dispatchers.IO) {
@@ -555,12 +744,16 @@ class AccountApi @Inject constructor(
             throw AccountException(
                 REASON_UNAUTHORIZED,
                 serverMsg = root["msg"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
+                code = code,
             )
         }
         if (httpCode !in 200..299 || code != 200) {
+            // 业务码与 data 一并带出：7170 需要 kickDevice/confirmTicket 才能弹确认框。
             throw AccountException(
                 REASON_SERVER,
                 serverMsg = root["msg"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
+                code = code,
+                data = root["data"] as? JsonObject,
             )
         }
         root["data"] ?: throw AccountException(REASON_BAD_RESPONSE)
@@ -608,6 +801,15 @@ class AccountApi @Inject constructor(
         const val REASON_SERVER = "REASON_SERVER"
         const val REASON_UNAUTHORIZED = "REASON_UNAUTHORIZED"
         const val REASON_BAD_RESPONSE = "REASON_BAD_RESPONSE"
+
+        /** 设备授权：无可用额度（免费位已占用且无付费额度），登录失败。 */
+        const val CODE_DEVICE_QUOTA_EXHAUSTED = 7169
+
+        /** 设备授权：池已满但可踢最早授权设备，需用户二次确认（带 confirmTicket 重试）。 */
+        const val CODE_DEVICE_QUOTA_CONFIRM = 7170
+
+        /** 设备授权：占位并发冲突，稍后重试即可。 */
+        const val CODE_DEVICE_QUOTA_BUSY = 7171
 
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     }

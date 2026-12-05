@@ -21,6 +21,7 @@ package com.verlintas.baic2.floatball.account
 import android.graphics.BitmapFactory
 import android.util.Base64
 import android.webkit.WebView
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -48,6 +49,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -140,6 +142,7 @@ private fun LoginForm(
     onRegister: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var username by remember(initialUsername) { mutableStateOf(initialUsername) }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
@@ -148,17 +151,20 @@ private fun LoginForm(
     var busy by remember { mutableStateOf(false) }
     var errorRes by remember { mutableStateOf<Int?>(null) }
     var errorDetail by remember { mutableStateOf<String?>(null) }
+    // 7170：设备额度已满但可踢，弹确认框后带单次票据重试（验证码已被上一轮消费）
+    var kickPrompt by remember { mutableStateOf<AccountApi.DeviceKick?>(null) }
     val scheme = MaterialTheme.colorScheme
 
     LaunchedEffect(Unit) {
         captcha = accountManager.fetchCaptcha()
     }
 
-    fun submit() {
+    fun submit(confirmKick: Boolean = false, confirmTicket: String? = null) {
         if (busy || username.isBlank() || password.isBlank()) return
         busy = true
         errorRes = null
         errorDetail = null
+        kickPrompt = null
         scope.launch {
             val captchaEnabled = captcha?.enabled == true
             runCatching {
@@ -167,21 +173,69 @@ private fun LoginForm(
                     password = password,
                     code = captchaCode.takeIf { captchaEnabled && it.isNotBlank() },
                     uuid = captcha?.uuid?.takeIf { captchaEnabled },
+                    confirmKick = confirmKick,
+                    confirmTicket = confirmTicket,
                 )
-            }.onSuccess {
+            }.onSuccess { result ->
                 busy = false
+                // 7170 确认后确实下线了另一台设备：明确告知被下线的设备名
+                result.kickedDeviceName?.takeIf { it.isNotBlank() }?.let { name ->
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.float_account_kick_done, name),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
                 onLoggedIn()
             }.onFailure { e ->
                 busy = false
                 val exception = e as? AccountException
-                errorRes = when (exception?.reason) {
-                    AccountApi.REASON_NETWORK -> R.string.float_account_error_network
-                    AccountApi.REASON_BAD_RESPONSE -> R.string.float_account_error_bad_response
+                val kick = exception?.let { accountManager.deviceKick(it) }
+                if (kick != null) {
+                    kickPrompt = kick
+                    return@onFailure
+                }
+                errorRes = when {
+                    exception?.reason == AccountApi.REASON_NETWORK -> R.string.float_account_error_network
+                    exception?.reason == AccountApi.REASON_BAD_RESPONSE ->
+                        R.string.float_account_error_bad_response
+                    // 7169：免费位已占用且无付费额度——给出「下线/充值」去向，而不是裸文案
+                    exception?.code == AccountApi.CODE_DEVICE_QUOTA_EXHAUSTED ->
+                        R.string.float_account_error_device_limit
                     else -> R.string.float_account_error_generic
                 }
-                errorDetail = exception?.serverMsg
+                errorDetail = if (exception?.code == AccountApi.CODE_DEVICE_QUOTA_EXHAUSTED) {
+                    null
+                } else {
+                    exception?.serverMsg
+                }
             }
         }
+    }
+
+    kickPrompt?.let { kick ->
+        AlertDialog(
+            onDismissRequest = { kickPrompt = null },
+            title = { Text(stringResource(R.string.float_account_kick_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.float_account_kick_message,
+                        kick.deviceName.ifBlank { kick.productKey },
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { submit(true, kick.confirmTicket) }) {
+                    Text(stringResource(R.string.float_account_kick_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { kickPrompt = null }) {
+                    Text(stringResource(R.string.float_account_kick_cancel))
+                }
+            },
+        )
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = scheme.background) {

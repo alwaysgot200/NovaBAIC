@@ -1053,6 +1053,24 @@
     <string name="float_account_error_generic">Sign-in failed: %1$s</string>
     <string name="float_account_error_server">Service unavailable, please try again later</string>
     <string name="float_account_error_bad_response">Unexpected service response, please try again later</string>
+    <!-- Device licenses (1000 points = 1 device/year, shared across products; plan 2026-12-05) -->
+    <string name="float_account_error_device_limit">This product\'s free seat is taken and the account has no paid licenses. Sign out another device, or recharge points with a card (1000 points = 1 device/year).</string>
+    <string name="float_account_kick_title">Device licenses full</string>
+    <string name="float_account_kick_message">Continuing will sign out the earliest licensed device: %1$s</string>
+    <string name="float_account_kick_confirm">Sign it out and continue</string>
+    <string name="float_account_kick_cancel">Cancel</string>
+    <string name="float_account_kick_done">Device limit reached; signed out %1$s</string>
+    <string name="float_account_quota_unit">devices</string>
+    <string name="float_account_section_quota">Device licenses</string>
+    <string name="float_account_quota_summary">Online %2$d / allowed %1$d</string>
+    <string name="float_account_quota_free_hint">1 free seat per product. 1000 points = 1 device/year, shared across products and granted automatically when points are credited.</string>
+    <string name="float_account_quota_paid_hint">%1$d paid devices, expiry %2$s</string>
+    <string name="float_account_quota_devices">My devices</string>
+    <string name="float_account_quota_empty">No devices online</string>
+    <string name="float_account_quota_current">this device</string>
+    <string name="float_account_quota_kick">Sign out</string>
+    <string name="float_account_quota_kick_confirm">Confirm sign out</string>
+    <string name="float_account_quota_kicked">Device signed out</string>
     <!-- Account: management -->
     <string name="float_account_manage_title">Account management</string>
     <string name="float_account_entry">Account management</string>

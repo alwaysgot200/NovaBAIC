@@ -168,6 +168,11 @@ internal fun AccountScreen(
         )
     }
     var cardsBusy by remember { mutableStateOf(false) }
+    // 设备授权（免费位 + 共享付费池）：进页面拉一次，下线后刷新。
+    var quota by remember { mutableStateOf<AccountApi.Quota?>(null) }
+    var quotaBusy by remember { mutableStateOf(false) }
+    var quotaError by remember { mutableStateOf<String?>(null) }
+    var quotaKickConfirm by remember { mutableStateOf<Long?>(null) }
     val entries = remember { mutableStateListOf(CardEntry()) }
     var errorText by remember { mutableStateOf<String?>(null) }
     var noticeText by remember { mutableStateOf<String?>(null) }
@@ -258,6 +263,43 @@ internal fun AccountScreen(
         }
     }
 
+    /** 设备额度总览（免费位 / 共享付费池 / 我的在线设备）：进页面与下线后刷新。 */
+    fun refreshQuota() {
+        scope.launch {
+            quotaBusy = true
+            runCatching { accountManager.deviceQuota() }
+                .onSuccess {
+                    quota = it
+                    quotaError = null
+                    networkDown = false
+                }
+                .onFailure {
+                    if (!handleUnauthorized(it)) {
+                        quotaError = errorTextOf(it, context)
+                    }
+                }
+            quotaBusy = false
+        }
+    }
+
+    /** 本人自助下线某台设备（只允许自己的会话；成功后刷新额度）。 */
+    fun kickQuotaSession(sessionId: Long) {
+        scope.launch {
+            quotaBusy = true
+            runCatching { accountManager.kickDeviceSession(sessionId) }
+                .onSuccess {
+                    quotaKickConfirm = null
+                    noticeText = context.getString(R.string.float_account_quota_kicked)
+                    refreshQuota()
+                }
+                .onFailure {
+                    quotaKickConfirm = null
+                    if (!handleUnauthorized(it)) quotaError = errorTextOf(it, context)
+                    quotaBusy = false
+                }
+        }
+    }
+
     /** 绑定使用第 [index] 条卡密：成功后该条目移除、卡密进入「已绑定卡密」实时列表。 */
     fun bindCard(index: Int) {
         val entry = entries.getOrNull(index) ?: return
@@ -296,6 +338,7 @@ internal fun AccountScreen(
         if (session != null) {
             refreshWallet()
             refreshCards()
+            refreshQuota()
         }
     }
 
@@ -360,6 +403,110 @@ internal fun AccountScreen(
                                 text = stringResource(R.string.float_account_points_hint),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = Baic2Spacing.xs),
+                            )
+                        }
+                    }
+
+                    // 设备授权卡：每个产品 1 台免费位 + 订单积分共享付费池（1000 积分 = 1 台/年），
+                    // 列出我的在线设备并支持自助下线（只能下线自己的会话）。
+                    AccountCard(stringResource(R.string.float_account_section_quota)) {
+                        val current = quota
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = stringResource(
+                                    R.string.float_account_quota_summary,
+                                    current?.maxDevices ?: 0L,
+                                    current?.used ?: 0L,
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedButton(
+                                onClick = { refreshQuota() },
+                                enabled = !quotaBusy && session != null,
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        if (quotaBusy) {
+                                            R.string.float_account_points_loading
+                                        } else {
+                                            R.string.float_account_points_refresh
+                                        },
+                                    ),
+                                )
+                            }
+                        }
+                        Text(
+                            text = if ((current?.capacity ?: 0L) > 0) {
+                                stringResource(
+                                    R.string.float_account_quota_paid_hint,
+                                    current?.capacity ?: 0L,
+                                    formatIsoDate(current?.nextExpiresAt),
+                                )
+                            } else {
+                                stringResource(R.string.float_account_quota_free_hint)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = Baic2Spacing.xs),
+                        )
+                        val devices = current?.sessions.orEmpty()
+                        Text(
+                            text = stringResource(R.string.float_account_quota_devices),
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.padding(top = Baic2Spacing.sm),
+                        )
+                        if (devices.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.float_account_quota_empty),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = Baic2Spacing.xs),
+                            )
+                        }
+                        devices.forEach { device ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(top = Baic2Spacing.xs),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = device.deviceName.ifBlank { device.productKey } +
+                                            if (device.current) {
+                                                " · " + stringResource(R.string.float_account_quota_current)
+                                            } else {
+                                                ""
+                                            },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    Text(
+                                        text = "${device.productKey} · ${formatIsoDate(device.loginAt)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (!device.current) {
+                                    if (quotaKickConfirm == device.id) {
+                                        TextButton(onClick = { kickQuotaSession(device.id) }) {
+                                            Text(stringResource(R.string.float_account_quota_kick_confirm))
+                                        }
+                                        TextButton(onClick = { quotaKickConfirm = null }) {
+                                            Text(stringResource(R.string.float_profile_cancel))
+                                        }
+                                    } else {
+                                        TextButton(onClick = { quotaKickConfirm = device.id }) {
+                                            Text(stringResource(R.string.float_account_quota_kick))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        quotaError?.let {
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.padding(top = Baic2Spacing.xs),
                             )
                         }
@@ -733,6 +880,14 @@ private val TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-M
 private fun formatIsoTime(iso: String): String = runCatching {
     Instant.parse(iso).atZone(ZoneId.systemDefault()).format(TIME_FORMAT)
 }.getOrDefault(iso)
+
+/** ISO-8601 → `yyyy-MM-dd`（设备授权到期/登录日只展示到日）；空值给占位 `—`。 */
+private fun formatIsoDate(iso: String?): String {
+    if (iso.isNullOrBlank()) return "—"
+    return runCatching {
+        Instant.parse(iso).atZone(ZoneId.systemDefault()).toLocalDate().toString()
+    }.getOrDefault(iso.take(10))
+}
 
 /** 毫积分字符串 → 积分（÷1000，去尾零）；解析失败回退原文/占位。 */
 private fun formatPoints(milli: String?): String {

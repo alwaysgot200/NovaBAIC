@@ -1084,6 +1084,24 @@
     <string name="float_account_error_generic">登录失败：%1$s</string>
     <string name="float_account_error_server">服务暂不可用，请稍后重试</string>
     <string name="float_account_error_bad_response">服务响应异常，请稍后重试</string>
+    <!-- 设备授权（1000 积分 = 1 台/年，跨产品共享；方案 2026-12-05） -->
+    <string name="float_account_error_device_limit">当前产品免费设备位已占用且无付费额度，请先下线其他设备，或用卡密充值积分获取额度（1000 积分 = 1 台/年）</string>
+    <string name="float_account_kick_title">设备额度已满</string>
+    <string name="float_account_kick_message">继续登录将下线最早授权的设备：%1$s</string>
+    <string name="float_account_kick_confirm">下线它并继续登录</string>
+    <string name="float_account_kick_cancel">取消</string>
+    <string name="float_account_kick_done">已达设备上限，已下线 %1$s</string>
+    <string name="float_account_quota_unit">台</string>
+    <string name="float_account_section_quota">设备授权</string>
+    <string name="float_account_quota_summary">在线 %2$d / 可在线 %1$d</string>
+    <string name="float_account_quota_free_hint">每个产品 1 台免费位；1000 积分 = 1 台/年，多产品共享，积分入账自动发放。</string>
+    <string name="float_account_quota_paid_hint">共享付费额度 %1$d 台，%2$s 到期</string>
+    <string name="float_account_quota_devices">我的在线设备</string>
+    <string name="float_account_quota_empty">暂无在线设备</string>
+    <string name="float_account_quota_current">本机</string>
+    <string name="float_account_quota_kick">下线</string>
+    <string name="float_account_quota_kick_confirm">确认下线</string>
+    <string name="float_account_quota_kicked">已下线该设备</string>
     <string name="float_account_manage_title">账号管理</string>
     <string name="float_account_entry">账号管理</string>
     <string name="float_account_entry_hint">登录账号、积分与卡密</string>
