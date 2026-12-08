@@ -54,7 +54,7 @@ val serverConfig = Properties().apply {
     if (file.exists()) file.inputStream().use { load(it) }
 }
 val serverOriginProd: String = serverConfig.getProperty("server.origin.prod")
-    ?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: "https://autojs6.80fafa.com"
+    ?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: "https://rpa.80fafa.com"
 // 测试环境地址优先级：-Pbaic.testOrigin > NOVA_TEST_ORIGIN 环境变量 > server-config.properties。
 // 真机联调时由 tests/demo/net.ps1 自动注入本机局域网地址（不再依赖 adb reverse）。
 val serverOriginTest: String = (providers.gradleProperty("baic.testOrigin").orNull

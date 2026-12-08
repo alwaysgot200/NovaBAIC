@@ -35,8 +35,8 @@ class CommunityUrlsTest {
     @Test
     fun forumUrlLocksHaocanmouProduct() {
         assertEquals(
-            "https://autojs6.80fafa.com/admin/market/forum?product=haocanmou&source=client",
-            CommunityUrls.forum("https://autojs6.80fafa.com"),
+            "https://rpa.80fafa.com/admin/market/forum?product=haocanmou&source=client",
+            CommunityUrls.forum("https://rpa.80fafa.com"),
         )
     }
 
