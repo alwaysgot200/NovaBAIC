@@ -607,8 +607,33 @@ class AccountApi @Inject constructor(
             }
         }
 
-    /** 我的已绑定卡密列表（服务端实时余额/到期，进页面与刷新时拉取）。 */
-    suspend fun fetchMyCards(accessToken: String): List<MyCard> = withContext(Dispatchers.IO) {
+    /**
+     * 注册赠送卡密钥（`POST /api/v1/point-card/gateway/ensure-key`，登录态）。
+     *
+     * 新用户注册奖励开箱即用：服务端只下发当前账号的赠送卡（cardNo=SB{userId}）密钥，
+     * 幂等并顺带确保 LiteLLM 虚拟 key 已生成；无赠送卡/已过期/已停用时抛
+     * [AccountException]，调用方静默降级（不阻断登录，用户仍可手工绑卡）。
+     */
+    suspend fun ensureSignupCardKey(accessToken: String): String = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${origin()}/api/v1/point-card/gateway/ensure-key")
+            .header("Authorization", "Bearer $accessToken")
+            .post("{}".toRequestBody(JSON_MEDIA))
+            .build()
+        try {
+            client.newCall(request).execute().use { response ->
+                val data = envelope(response.code, response.body?.string().orEmpty())
+                data.jsonObject["cardKey"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+                    ?: throw AccountException(REASON_BAD_RESPONSE)
+            }
+        } catch (e: AccountException) {
+            throw e
+        } catch (e: Exception) {
+            throw AccountException(REASON_NETWORK, cause = e)
+        }
+    }
+
+    /** 我的已绑定卡密列表（服务端实时余额/到期，进页面与刷新时拉取）。 */    suspend fun fetchMyCards(accessToken: String): List<MyCard> = withContext(Dispatchers.IO) {
         val request = Request.Builder()
             .url("${origin()}/api/v1/point-card/my-cards")
             .header("Authorization", "Bearer $accessToken")

@@ -78,6 +78,8 @@ class AccountManager @Inject constructor(
                     expireSession()
                 }
             }
+            // 老用户升级：已登录但没有本地卡密时补领一次注册赠送卡密钥（幂等、可静默失败）。
+            ioScope.launch { ensureSignupGateway() }
             // 周期心跳：6 小时一次（服务端 30 天无心跳才回收，6 小时足够保住席位）；
             // 会话已清空则退出循环，下次登录重新起。
             ioScope.launch {
@@ -142,6 +144,8 @@ class AccountManager @Inject constructor(
         prefs.clearSnapshots()
         _session.value = session
         RpaUserScope.switchTo(context, info.userId)
+        // 新用户注册奖励开箱即用：登录后后台领取本人赠送卡密钥（不阻断登录）。
+        ioScope.launch { ensureSignupGateway() }
         return result
     }
 
@@ -193,6 +197,21 @@ class AccountManager @Inject constructor(
         prefs.clearSession()
         _session.value = null
         RpaUserScope.switchTo(context, 0L)
+    }
+
+    /**
+     * 新用户注册奖励开箱即用（方案 2026-12-12）：本地没有已绑卡密时，
+     * 向服务端领取本人注册赠送卡（SB 前缀）的网关密钥并落成默认供应商凭证。
+     *
+     * 只在「从未绑定过卡密 且 还没有默认供应商」时执行——用户手工配置过的任何
+     * 供应商都绝不覆盖；失败静默降级（不影响登录，仍可在账户页手工绑卡）。
+     */
+    private suspend fun ensureSignupGateway() {
+        if (prefs.loadCardKey() != null) return
+        if (agentRepository.getDefaultAgent() != null) return
+        val token = _session.value?.accessToken ?: return
+        val cardKey = runCatching { api.ensureSignupCardKey(token) }.getOrNull() ?: return
+        applyGateway(cardKey)
     }
 
     /**
