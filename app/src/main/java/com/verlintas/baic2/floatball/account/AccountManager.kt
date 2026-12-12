@@ -203,12 +203,18 @@ class AccountManager @Inject constructor(
      * 新用户注册奖励开箱即用（方案 2026-12-12）：本地没有已绑卡密时，
      * 向服务端领取本人注册赠送卡（SB 前缀）的网关密钥并落成默认供应商凭证。
      *
-     * 只在「从未绑定过卡密 且 还没有默认供应商」时执行——用户手工配置过的任何
-     * 供应商都绝不覆盖；失败静默降级（不影响登录，仍可在账户页手工绑卡）。
+     * 只在「从未绑定过卡密 且 默认供应商没有可用密钥」时执行——用户手工配置过的
+     * 密钥绝不覆盖（只有已经配好 key 的供应商才跳过）；失败静默降级
+     * （不影响登录，仍可在账户页手工绑卡）。
      */
     private suspend fun ensureSignupGateway() {
         if (prefs.loadCardKey() != null) return
-        if (agentRepository.getDefaultAgent() != null) return
+        val existing = agentRepository.getDefaultAgent()
+        if (existing != null) {
+            // 已有默认供应商：仅当它没有可解密的密钥时才补（避免覆盖用户自有 key）
+            val configuredKey = runCatching { agentRepository.resolveConfig(existing.id)?.apiKey }.getOrNull()
+            if (!configuredKey.isNullOrBlank()) return
+        }
         val token = _session.value?.accessToken ?: return
         val cardKey = runCatching { api.ensureSignupCardKey(token) }.getOrNull() ?: return
         applyGateway(cardKey)
