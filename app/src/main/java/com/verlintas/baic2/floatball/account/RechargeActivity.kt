@@ -28,11 +28,18 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -46,18 +53,25 @@ import com.verlintas.baic2.core.model.AccentColor
 import com.verlintas.baic2.core.model.ThemeMode
 import com.verlintas.baic2.designsystem.Baic2Theme
 import com.verlintas.baic2.floatball.AdvisorPage
+import com.verlintas.baic2.floatball.community.CommunityUrls
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Locale
 import javax.inject.Inject
 
 /**
- * 购买充值页（商业化方案 §5）：余额不足提示「充值」链接的落地页，
- * 内嵌 WebView 打开固定商城购买链接（[AccountApi.RECHARGE_URL]）。
+ * 购买充值页（商业化方案 §5）：余额不足提示「充值」链接的落地页。
+ *
+ * 地址优先取调用方传入的 [EXTRA_URL]（套餐页 SSO 链接）；未传时向服务端要
+ * `GET /commerce/product-plans/pay-url` 返回的 80fafa 商品页（商品 ID 由
+ * `product_plan.pay_product_id` 定义，客户端不写死），失败降级到站内「我的订阅」页。
  * 主题包装与 [AccountActivity] 同构（AppLocaleStore 语言 + Baic2Theme + 状态栏图标色），
  * 页面骨架走 AdvisorPage；WebView 写法镜像登录页的注册 WebView。
  */
 @AndroidEntryPoint
 class RechargeActivity : ComponentActivity() {
+
+    @Inject
+    lateinit var accountManager: AccountManager
 
     @Inject
     lateinit var settingsRepository: SettingsRepository
@@ -92,18 +106,31 @@ class RechargeActivity : ComponentActivity() {
             }
             Baic2Theme(darkTheme = darkTheme, accent = accent) {
                 val planPage = intent.getBooleanExtra(EXTRA_PLAN, false)
-                RechargeScreen(
-                    titleRes = if (planPage) R.string.float_account_plan_web else R.string.float_recharge_title,
-                    url = intent.getStringExtra(EXTRA_URL)?.takeIf { it.isNotBlank() }
-                        ?: AccountApi.RECHARGE_URL,
-                    onBack = { finish() },
-                )
+                val titleRes = if (planPage) R.string.float_account_plan_web else R.string.float_recharge_title
+                var url by remember {
+                    mutableStateOf(intent.getStringExtra(EXTRA_URL)?.takeIf { it.isNotBlank() })
+                }
+                LaunchedEffect(Unit) {
+                    if (url == null) {
+                        url = runCatching { accountManager.planPayUrl() }.getOrNull()
+                            ?: CommunityUrls.subscriptions(AccountApi.SERVER_ORIGIN)
+                    }
+                }
+                val target = url
+                if (target != null) {
+                    RechargeScreen(titleRes = titleRes, url = target, onBack = { finish() })
+                } else {
+                    // 拉取收银台链接的短暂过渡（正常几十毫秒，失败会立即降级到站内页面）
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                }
             }
         }
     }
 
     companion object {
-        /** 覆盖 WebView 加载地址（缺省为 80fafa 充值商品页）。 */
+        /** 覆盖 WebView 加载地址（缺省由服务端返回 80fafa 商品页，失败降级站内订阅页）。 */
         const val EXTRA_URL = "extra_url"
 
         /** true = 套餐/订阅页（标题用「我的套餐」，地址由调用方经 EXTRA_URL 传入）。 */

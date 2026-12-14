@@ -159,6 +159,16 @@ class AccountManager @Inject constructor(
     }
 
     /**
+     * 产品套餐购买链接（服务端按 `product_plan.pay_product_id` 拼出的 80fafa 商品页）。
+     *
+     * 商品 ID 属于运营配置，客户端不写死；未登录抛 [REASON_NOT_LOGGED_IN]。
+     */
+    suspend fun planPayUrl(productKey: String = AccountApi.PRODUCT_ID): String {
+        val current = _session.value ?: throw AccountException(REASON_NOT_LOGGED_IN)
+        return api.planPayUrl(current.accessToken, productKey)
+    }
+
+    /**
      * 申请 Web 单点登录一次性 ticket（全平台积分计费方案 U5）。
      *
      * 用于 WebView 免登录打开站内页（套餐/订阅页 `/admin/market/subscriptions`）；

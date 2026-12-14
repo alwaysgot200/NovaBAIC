@@ -194,10 +194,12 @@ internal fun AccountScreen(
     val pointsOfflineSuffix = stringResource(R.string.float_account_points_offline_suffix)
     val cardSuccessText = stringResource(R.string.float_account_card_success)
     val cardInvalidText = stringResource(R.string.float_account_error_card_invalid)
-    // 购买点卡：商城页按打开环境提供支付方式。
-    // 「分享并购买」分享商城链接（社交 App 抓取商城页自带 OG 生成卡片），
+    // 购买点卡：链接由服务端按 product_plan.pay_product_id 下发（客户端不写死商品 ID）；
+    // 拉取失败/未配置时降级到站内「我的订阅」页（登录后可自助购买）。
+    // 「分享并购买」分享该链接（社交 App 抓取商城页自带 OG 生成卡片），
     // 「浏览器购买」直接打开商城页（支付宝支付）；淘宝/拼多多店铺为灰色占位。
-    val buyUrl = AccountApi.RECHARGE_URL
+    var payUrl by remember { mutableStateOf<String?>(null) }
+    val buyUrl = payUrl ?: CommunityUrls.subscriptions(AccountApi.SERVER_ORIGIN)
     val buyShareSubject = stringResource(R.string.float_account_buy_share_subject)
     val buyShareChooser = stringResource(R.string.float_account_buy_share_chooser)
     val buyShareText = stringResource(R.string.float_account_buy_share_text, buyUrl)
@@ -347,6 +349,8 @@ internal fun AccountScreen(
             refreshWallet()
             refreshCards()
             refreshQuota()
+            // 收银台链接（80fafa 商品页）：失败保持降级链接，不打断页面其它请求。
+            runCatching { accountManager.planPayUrl() }.onSuccess { payUrl = it }
         }
     }
 
@@ -416,7 +420,7 @@ internal fun AccountScreen(
                         }
                     }
 
-                    // 设备授权卡：每个产品 1 台免费位 + 订单积分共享付费池（1000 积分 = 1 台/年），
+                    // 设备授权卡：额度 = 各产品套餐 seats + bonusSeats（未购/到期回落免费额度），
                     // 列出我的在线设备并支持自助下线（只能下线自己的会话）。
                     AccountCard(stringResource(R.string.float_account_section_quota)) {
                         val current = quota

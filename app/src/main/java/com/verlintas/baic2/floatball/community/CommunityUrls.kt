@@ -35,6 +35,9 @@ internal object CommunityUrls {
 
     fun forum(origin: String): String = build(origin, "forum")
 
+    /** 套餐/订阅页（未拿到收银台链接时的降级落地页，站内登录后可自助购买）。 */
+    fun subscriptions(origin: String): String = build(origin, "subscriptions")
+
     /** SSO ticket 的站内跳转目标（不含站点根）。 */
     fun target(isForum: Boolean): String =
         "/admin/market/${if (isForum) "forum" else "shop"}?$PRODUCT_QUERY"

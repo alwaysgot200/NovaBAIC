@@ -364,7 +364,7 @@ class AccountApi @Inject constructor(
     )
 
     /**
-     * 设备额度总览（跨产品共享：免费位 + 付费池）。
+     * 设备额度总览（各产品套餐 `seats + bonusSeats`；旧免费位 + 共享付费池口径已废止）。
      *
      * 展示「每产品 1 台免费位 / 共享付费池容量 / 在线设备」，并提供自助下线。
      */
@@ -404,6 +404,30 @@ class AccountApi @Inject constructor(
             throw AccountException(REASON_NETWORK, cause = e)
         }
     }
+
+    /**
+     * 产品套餐购买链接（`GET /commerce/product-plans/pay-url`）。
+     *
+     * 商品 ID 由服务端 `product_plan.pay_product_id` 定义（80fafa 商品页），
+     * 客户端不得写死；未配置商品 ID 时服务端返回 7187。
+     */
+    suspend fun planPayUrl(accessToken: String, productKey: String, planId: String? = null): String =
+        withContext(Dispatchers.IO) {
+            val productQuery = java.net.URLEncoder.encode(productKey, "UTF-8")
+            val planQuery = planId?.takeIf { it.isNotBlank() }
+                ?.let { "&planId=" + java.net.URLEncoder.encode(it, "UTF-8") }
+                .orEmpty()
+            val request = Request.Builder()
+                .url("${origin()}/api/v1/commerce/product-plans/pay-url?productKey=$productQuery$planQuery")
+                .header("Authorization", "Bearer $accessToken")
+                .get()
+                .build()
+            client.newCall(request).execute().use { response ->
+                val data = envelope(response.code, response.body?.string().orEmpty())
+                data.jsonObject["payUrl"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+                    ?: throw AccountException(REASON_BAD_RESPONSE)
+            }
+        }
 
     /** 自有设备下线（只能下线自己的会话，方案 §10.2）。 */
     suspend fun kickDeviceSession(accessToken: String, sessionId: Long) =
@@ -808,13 +832,6 @@ class AccountApi @Inject constructor(
 
         /** 注册产品标识：好参谋（服务端据此只绑产品角色并跳过激活邮件）。 */
         const val PRODUCT_ID = "haocanmou"
-
-        /**
-         * 充值/购买商品页（单一配置点）：当前链接为示例商品，后续更换点卡商品时
-         * 只需替换本 URL（同商城同类商品页）。余额不足「充值」、购买分享与
-         * 「浏览器购买」统一使用它；页面自带的 OG 标签决定社交卡片内容。
-         */
-        const val RECHARGE_URL = "https://www.80fafa.com/Goods/EB827AC2D47CA617"
 
         const val GRANT_TYPE = "password"
 
