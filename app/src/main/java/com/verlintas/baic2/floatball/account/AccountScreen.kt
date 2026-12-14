@@ -89,9 +89,11 @@ import javax.inject.Inject
 import kotlinx.coroutines.launch
 
 /**
- * 套餐/订阅页站内目标（全平台积分计费方案 U5；SSO ticket 兑换后落地）。
+ * 套餐/订阅页站内目标（全平台积分计费方案 U5；SSO ticket 兑换后落地；
+ * 产品上下文复用社区入口常量，避免与 CommunityUrls 出现两套 query）。
  */
-private const val PLAN_TARGET = "/admin/market/subscriptions?product=haocanmou&source=client"
+private const val PLAN_TARGET =
+    "/admin/market/subscriptions?" + CommunityUrls.PRODUCT_QUERY
 
 /**
  * 好参谋账号管理页入口。主题包装与 [com.verlintas.baic2.floatball.FloatSettingsActivity]
