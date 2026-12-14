@@ -1152,6 +1152,8 @@
     <string name="float_ask_no_points">余额不足，请充值</string>
     <string name="float_recharge_link">充值</string>
     <string name="float_recharge_title">购买充值</string>
+    <string name="float_account_plan_web">我的套餐</string>
+    <string name="float_account_plan_open_failed">套餐页打开失败，请稍后重试</string>
 
     <!-- 主页左上角菜单好参谋入口 -->
     <string name="float_nav_advisor_settings">好参谋设置</string>

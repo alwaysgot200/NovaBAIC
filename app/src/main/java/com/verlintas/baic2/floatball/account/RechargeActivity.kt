@@ -91,18 +91,32 @@ class RechargeActivity : ComponentActivity() {
                 }
             }
             Baic2Theme(darkTheme = darkTheme, accent = accent) {
-                RechargeScreen(onBack = { finish() })
+                val planPage = intent.getBooleanExtra(EXTRA_PLAN, false)
+                RechargeScreen(
+                    titleRes = if (planPage) R.string.float_account_plan_web else R.string.float_recharge_title,
+                    url = intent.getStringExtra(EXTRA_URL)?.takeIf { it.isNotBlank() }
+                        ?: AccountApi.RECHARGE_URL,
+                    onBack = { finish() },
+                )
             }
         }
     }
+
+    companion object {
+        /** 覆盖 WebView 加载地址（缺省为 80fafa 充值商品页）。 */
+        const val EXTRA_URL = "extra_url"
+
+        /** true = 套餐/订阅页（标题用「我的套餐」，地址由调用方经 EXTRA_URL 传入）。 */
+        const val EXTRA_PLAN = "extra_plan"
+    }
 }
 
-/** 购买充值 WebView 页：站点商城购买路由（需 JS/本地存储跑结算页）。 */
+/** 购买充值/套餐 WebView 页：站点商城或 SSO 租约页（需 JS/本地存储跑结算页）。 */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun RechargeScreen(onBack: () -> Unit) {
+private fun RechargeScreen(titleRes: Int, url: String, onBack: () -> Unit) {
     AdvisorPage(
-        title = stringResource(R.string.float_recharge_title),
+        title = stringResource(titleRes),
         onBack = onBack,
     ) { innerPadding ->
         AndroidView(
@@ -114,7 +128,7 @@ private fun RechargeScreen(onBack: () -> Unit) {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     webViewClient = WebViewClient()
-                    loadUrl(AccountApi.RECHARGE_URL)
+                    loadUrl(url)
                 }
             },
         )

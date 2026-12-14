@@ -1122,6 +1122,8 @@
     <string name="float_ask_no_points">Insufficient balance, please top up</string>
     <string name="float_recharge_link">Top up</string>
     <string name="float_recharge_title">Buy top-up</string>
+    <string name="float_account_plan_web">My plan</string>
+    <string name="float_account_plan_open_failed">Failed to open the plan page, please try again</string>
     <string name="float_nav_advisor_settings">好参谋 settings</string>
     <string name="float_nav_login">Sign in</string>
     <!-- Home: auto hosting -->

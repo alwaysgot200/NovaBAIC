@@ -158,6 +158,17 @@ class AccountManager @Inject constructor(
         return api.deviceQuota(current.accessToken)
     }
 
+    /**
+     * 申请 Web 单点登录一次性 ticket（全平台积分计费方案 U5）。
+     *
+     * 用于 WebView 免登录打开站内页（套餐/订阅页 `/admin/market/subscriptions`）；
+     * [target] 必须是 `/admin/` 开头的站内路径，由服务端强校验。
+     */
+    suspend fun webTicket(target: String): String {
+        val current = _session.value ?: throw AccountException(REASON_NOT_LOGGED_IN)
+        return api.requestWebTicket(current.accessToken, target)
+    }
+
     /** 本人自助下线某台在线设备（只能下线自己的会话）。 */
     suspend fun kickDeviceSession(sessionId: Long) {
         val current = _session.value ?: throw AccountException(REASON_NOT_LOGGED_IN)

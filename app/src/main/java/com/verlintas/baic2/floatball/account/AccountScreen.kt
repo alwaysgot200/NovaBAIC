@@ -88,6 +88,11 @@ import javax.inject.Inject
 import kotlinx.coroutines.launch
 
 /**
+ * 套餐/订阅页站内目标（全平台积分计费方案 U5；SSO ticket 兑换后落地）。
+ */
+private const val PLAN_TARGET = "/admin/market/subscriptions?product=haocanmou&source=client"
+
+/**
  * 好参谋账号管理页入口。主题包装与 [com.verlintas.baic2.floatball.FloatSettingsActivity]
  * 同构（AppLocaleStore 语言 + Baic2Theme + 状态栏图标色），页面骨架走 AdvisorPage。
  */
@@ -646,6 +651,35 @@ internal fun AccountScreen(
                             ) {
                                 Text(stringResource(R.string.float_account_buy_pinduoduo))
                             }
+                        }
+                        // 套餐/订阅页（全平台积分计费方案 U5）：原生申请一次性 SSO ticket，
+                        // WebView 打开 /admin/sso 后落到「我的订阅」，可查看额度/到期并购买套餐。
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    runCatching { accountManager.webTicket(PLAN_TARGET) }
+                                        .onSuccess { ticket ->
+                                            val url = AccountApi.SERVER_ORIGIN.trimEnd('/') +
+                                                "/admin/sso#ticket=" + Uri.encode(ticket)
+                                            context.startActivity(
+                                                Intent(context, RechargeActivity::class.java)
+                                                    .putExtra(RechargeActivity.EXTRA_URL, url)
+                                                    .putExtra(RechargeActivity.EXTRA_PLAN, true),
+                                            )
+                                        }
+                                        .onFailure { t ->
+                                            if (!handleUnauthorized(t)) {
+                                                errorText = (t as? AccountException)?.serverMsg
+                                                    ?: context.getString(R.string.float_account_plan_open_failed)
+                                            }
+                                        }
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = Baic2Spacing.sm),
+                        ) {
+                            Text(stringResource(R.string.float_account_plan_web))
                         }
                     }
     
