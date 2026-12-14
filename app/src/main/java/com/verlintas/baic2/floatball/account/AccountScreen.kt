@@ -78,6 +78,7 @@ import com.verlintas.baic2.core.model.ThemeMode
 import com.verlintas.baic2.designsystem.Baic2Spacing
 import com.verlintas.baic2.designsystem.Baic2Theme
 import com.verlintas.baic2.floatball.AdvisorPage
+import com.verlintas.baic2.floatball.community.CommunityUrls
 import dagger.hilt.android.AndroidEntryPoint
 import java.math.BigDecimal
 import java.time.Instant
@@ -659,8 +660,7 @@ internal fun AccountScreen(
                                 scope.launch {
                                     runCatching { accountManager.webTicket(PLAN_TARGET) }
                                         .onSuccess { ticket ->
-                                            val url = AccountApi.SERVER_ORIGIN.trimEnd('/') +
-                                                "/admin/sso#ticket=" + Uri.encode(ticket)
+                                            val url = CommunityUrls.sso(AccountApi.SERVER_ORIGIN, ticket)
                                             context.startActivity(
                                                 Intent(context, RechargeActivity::class.java)
                                                     .putExtra(RechargeActivity.EXTRA_URL, url)
