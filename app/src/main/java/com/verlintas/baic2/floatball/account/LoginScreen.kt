@@ -195,6 +195,9 @@ private fun LoginForm(
                     kickPrompt = kick
                     return@onFailure
                 }
+                // 图形验证码一次性消费：失败（含过期）后自动换一张，无需用户手动点击刷新
+                captchaCode = ""
+                captcha = accountManager.fetchCaptcha()
                 errorRes = when {
                     exception?.reason == AccountApi.REASON_NETWORK -> R.string.float_account_error_network
                     exception?.reason == AccountApi.REASON_BAD_RESPONSE ->
@@ -231,7 +234,12 @@ private fun LoginForm(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { kickPrompt = null }) {
+                TextButton(onClick = {
+                    kickPrompt = null
+                    // 上一轮登录已消费验证码，取消后自动换一张
+                    captchaCode = ""
+                    scope.launch { captcha = accountManager.fetchCaptcha() }
+                }) {
                     Text(stringResource(R.string.float_account_kick_cancel))
                 }
             },
